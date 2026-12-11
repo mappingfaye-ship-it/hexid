@@ -1,0 +1,106 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active() { return signedIn() && me().active == true; }
+    function can(permission) {
+      return active() && (
+        me().role == 'admin' ||
+        (me().permissions is map && me().permissions[permission] == true)
+      );
+    }
+    function isMember(conversationId) {
+      return active() &&
+        request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberIds;
+    }
+
+    match /users/{uid} {
+      allow read: if active() && (request.auth.uid == uid || can('users.read'));
+      allow create, delete: if false;
+      allow update: if active() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['displayName','photoURL','phone','updatedAt']);
+    }
+    match /usernames/{username} { allow read, write: if false; }
+
+    match /projects/{id} {
+      allow read: if can('projects.read');
+      allow create: if can('projects.create');
+      allow update: if can('projects.update');
+      allow delete: if can('projects.delete');
+    }
+    match /clients/{id} {
+      allow read: if can('clients.read');
+      allow create: if can('clients.create');
+      allow update: if can('clients.update');
+      allow delete: if can('clients.delete');
+    }
+    match /requests/{id} {
+      allow read: if can('requests.read');
+      allow create: if active() && request.resource.data.keys().hasAll(['name','description','createdAt']);
+      allow update: if can('requests.update');
+      allow delete: if can('requests.delete');
+    }
+    match /equipment/{id} {
+      allow read: if can('equipment.read');
+      allow create: if can('equipment.create');
+      allow update: if can('equipment.update');
+      allow delete: if can('equipment.delete');
+    }
+    match /events/{id} {
+      allow read: if can('calendar.read');
+      allow create: if can('calendar.create');
+      allow update: if can('calendar.update');
+      allow delete: if can('calendar.delete');
+    }
+    match /tasks/{id} {
+      allow read: if can('tasks.read') || (active() && request.auth.uid in resource.data.assignedTo);
+      allow create: if can('tasks.create');
+      allow update: if can('tasks.update') || (active() && request.auth.uid in resource.data.assignedTo);
+      allow delete: if can('tasks.delete');
+    }
+    match /documents/{id} {
+      allow read: if can('documents.read');
+      allow create: if can('documents.create');
+      allow update: if can('documents.update');
+      allow delete: if can('documents.delete');
+    }
+    match /transactions/{id} {
+      allow read: if can('finance.read');
+      allow create, update: if can('finance.update');
+      allow delete: if can('finance.delete');
+    }
+    match /providers/{id} {
+      allow read: if can('team.read');
+      allow create, update: if can('team.update');
+      allow delete: if can('team.delete');
+    }
+    match /notifications/{id} {
+      allow read: if active() && resource.data.userId == request.auth.uid;
+      allow update: if active() && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow create, delete: if false;
+    }
+    match /conversations/{conversationId} {
+      allow read: if isMember(conversationId);
+      allow create: if active() && request.resource.data.memberIds is list
+        && request.auth.uid in request.resource.data.memberIds;
+      allow update: if isMember(conversationId)
+        && request.resource.data.memberIds == resource.data.memberIds;
+      allow delete: if false;
+      match /messages/{messageId} {
+        allow read: if isMember(conversationId);
+        allow create: if isMember(conversationId)
+          && request.resource.data.senderId == request.auth.uid;
+        allow update, delete: if isMember(conversationId)
+          && resource.data.senderId == request.auth.uid;
+      }
+    }
+    match /activity_logs/{id} {
+      allow read: if can('activity.read');
+      allow create, update, delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

@@ -1,0 +1,34 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function profile() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+    function active() { return signedIn() && profile().active == true; }
+    function can(permission) {
+      return active() && (profile().role == 'admin' ||
+        (profile().permissions is map && profile().permissions[permission] == true));
+    }
+    function conversationMember(conversationId) {
+      return active() &&
+        request.auth.uid in firestore.get(/databases/(default)/documents/conversations/$(conversationId)).data.memberIds;
+    }
+    match /profiles/{uid}/{fileName} {
+      allow read: if active();
+      allow write: if active() && request.auth.uid == uid
+        && request.resource.size < 5 * 1024 * 1024;
+    }
+    match /projects/{projectId}/{fileName} {
+      allow read: if can('documents.read');
+      allow write: if can('documents.create')
+        && request.resource.size < 25 * 1024 * 1024;
+    }
+    match /chat/{conversationId}/{fileName} {
+      allow read: if conversationMember(conversationId);
+      allow write: if conversationMember(conversationId)
+        && request.resource.size < 15 * 1024 * 1024;
+    }
+    match /{allPaths=**} { allow read, write: if false; }
+  }
+}
